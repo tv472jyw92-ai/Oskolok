@@ -1,0 +1,73 @@
+<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Осколок • Осада</title>
+<link rel=stylesheet href="reward.css?v=6"><style>
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#071619;color:#fff8e7;font:600 15px system-ui;overflow:hidden;overscroll-behavior:none}
+#app,canvas,section{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+[hidden]{display:none!important}
+section{padding:max(9px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.7vmin}
+#home{background:linear-gradient(#06181ee6,#0a2024ae,#07151afc),url(2ab8.webp) left 38%/300% auto}
+h1{font: bold min(10vmin,78px)/1 Georgia;letter-spacing:.13em;margin:0;color:#ffe6a6;text-shadow:0 4px 10px black}
+small{font-size:clamp(10px,2vmin,14px);letter-spacing:.17em;color:#a4e6d6}
+button{cursor:pointer;font:inherit;color:inherit;border:1px solid #dbbf79a1;background:#10272dea;border-radius:8px;min-height:42px;padding:0 15px}
+button:active{filter:brightness(1.4)}
+.row{display:flex;gap:2vmin;align-items:center;justify-content:center}
+#cards{display:flex;gap:2vmin;width:min(95%,86vh,670px);height:min(45%,450px)}
+#cards button{flex:1;padding:0;position:relative;background-size:300% auto;background-repeat:no-repeat;overflow:hidden;border-radius:12px;border:1px solid #899996;opacity:.76}
+#cards b{position:absolute;bottom:0;left:0;width:100%;padding:30% 0 6%;background:linear-gradient(transparent,#07151a 84%)}
+#cards .sel{border:2px solid #ffdd86;opacity:1;box-shadow:0 0 18px #ffc45555}
+.gold{background:linear-gradient(#ffe6a1,#d59941);color:#231c12;font-weight:800;min-width:130px}
+#desc,#rules{text-align:center;font-size:clamp(12px,2.5vmin,16px)}
+#rules{color:#ceddda;font-weight:400}
+#hud{justify-content:space-between;pointer-events:none;align-items:stretch}
+#hud button,#stick{pointer-events:auto}
+#top,#bottom{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#top>*{background:#07181cdb;padding:5px 9px;border-radius:7px;text-align:center;min-width:0}
+#top{font-size:clamp(11px,2.6vmin,16px)}
+#hp{border-bottom:4px solid #69efb0}
+#enemy{border-bottom:4px solid salmon}
+#aim{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:23px;text-shadow:0 1px 4px black}
+#notice{position:absolute;top:max(54px,16%);align-self:center;background:#06131899;border-radius:6px;font-size:13px}
+#stick,#actions button{border-radius:50%;background:#071e2bbd;border:2px solid #a4f7e6;display:grid;place-items:center;padding:0}
+#stick{width:clamp(80px,28vmin,144px);aspect-ratio:1;margin-left:2vmin}
+#knob{width:46%;height:46%;border-radius:50%;background:#f4ce85}
+#actions{display:flex;gap:6px;align-items:flex-end}
+#actions button{width:clamp(54px,16vmin,82px);aspect-ratio:1;font-size:12px}
+#actions #attack{width:clamp(65px,20vmin,104px);background:#813f25db;border-color:#ffd288}
+#skill2{margin-bottom:8vmin}
+#modal{background:#03151be8;text-align:center}
+#box{position:relative;width:128px;height:78px;margin:40px 0 8px;background:linear-gradient(90deg,#774118 10%,#e2ac4e 10% 18%,#633114 18% 82%,#e2ac4e 82% 90%,#774118 90%);border:5px solid #efbc5e;box-shadow:0 0 38px #ffc64b66}
+#box:before{content:"";position:absolute;inset:-32px -5px auto;height:32px;background:#9b5425;border:5px solid #ffc866;border-radius:18px 18px 0 0;transform-origin:top;transition:.45s}
+#box.open:before{transform:perspective(180px) rotateX(145deg)}
+#box.open{box-shadow:0 -28px 60px #ffdc69}
+.float{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;text-shadow:0 2px 3px #000;font-weight:800}
+@media(orientation:portrait){#cards{height:35%;width:100%}#cards button{background-size:auto 100%}#top{flex-wrap:wrap}#actions{gap:3px}#actions button{font-size:11px}#notice{top:18%}}
+@media(max-height:330px){#home{gap:3px}#cards{width:65vh;height:39%}h1{font-size:22px}small{display:none}button{min-height:35px}#home,#cards b{font-size:12px}#top>*{padding:3px 6px}#notice{top:46px}#modal{gap:4px}#box{height:50px}}
+button:disabled{opacity:.52}
+#home .row:last-child button{font-size:clamp(11px,2.8vmin,15px);padding:0 9px;min-width:0}
+#home .row:last-child{gap:5px}
+#home #play{min-width:74px}
+#modal:not(.treasure){overflow:auto;touch-action:pan-y}
+#modal:not(.treasure) button{touch-action:pan-y}
+#radar{inset:auto auto auto auto;top:max(59px,16%);left:max(14px,env(safe-area-inset-left));width:auto;height:clamp(60px,23vmin,126px);border:1px solid #d7c59499;border-radius:8px;pointer-events:none}
+@media(orientation:portrait){#radar{top:24%}}
+#score{font-variant-numeric:tabular-nums}
+#buff{position:absolute;bottom:max(8px,env(safe-area-inset-bottom));align-self:center;font-size:12px;text-shadow:0 1px 4px black;color:#ffda86;background:#09171eab}
+.inventory{display:grid;grid-template-columns:1fr 1fr;gap:6px;max-width:580px}
+.inventory button{font:12px system-ui;text-align:left;padding:6px 9px}
+.inventory b{color:#ffe1a2;font-size:14px}
+#modal:has(.inventory){justify-content:safe center}
+@media(orientation:portrait){#buff{bottom:28%}.inventory{grid-template-columns:1fr}}
+#room{min-height:30px;color:#ffdb92;font-size:13px;border-radius:18px}
+@media(max-height:350px){#room{min-height:22px;font-size:11px}#cards{height:33%}}
+#status{position:absolute;right:max(14px,env(safe-area-inset-right));top:max(60px,16%);font-size:11px;color:#fff;text-shadow:0 1px 3px black;background:#14212ac9}
+@media(orientation:portrait){#status{top:25%}}
+</style>
+<div id=app>
+<section id=home><button id=map aria-label="Сменить карту"></button><button id=mix aria-label="Звук">♫</button><small>ОСАДА　◆　XI</small><h1>ОСКОЛОК</h1>
+<div id=cards></div><div id=desc></div><div class=row><button id=prev>‹</button><span id=skin></span><button id=next>›</button></div>
+<button id=room>Игра с другом · 1 на 1</button>
+<div class=row><button id=market></button><button id=loot></button><button id=play class=gold>В бой</button></div></section>
+<section id=hud hidden><div id=top><button id=exit>×</button><div id=hp></div><div id=score></div><div id=enemy></div><button id=shop></button></div>
+<canvas id=radar width=160 height=208 aria-label="Карта арены"></canvas><div id=status></div><div id=buff></div><div id=notice></div><div id=aim>⊕</div><div id=bottom><div id=stick><div id=knob></div></div><div id=actions><button id=skill1></button><button id=skill2></button><button id=attack>Атака</button></div></div></section>
+<section id=modal hidden></section></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script><script src="./audio.js?v=8"></script><script type=module src="./game.js?v=12"></script></html>
