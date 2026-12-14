@@ -326,6 +326,12 @@ window.sound=(()=>{
 </script>
 <script type="module">
 import { roomConnection } from "./room-network.js"
+import { relayConnection } from "./relay-network.js"
+const connectRoom=new URLSearchParams(window.location.search).get('relay')==='1'?relayConnection:roomConnection
+const localRelay=connectRoom===relayConnection&&['127.0.0.1','localhost','[::1]'].includes(window.location.hostname)
+const inviteOrigin=localRelay
+ ? fetch('./relay-info',{signal:AbortSignal.timeout(1500)}).then(r=>r.json()).then(r=>r.inviteOrigin).catch(()=>undefined)
+ : Promise.resolve(undefined)
 const T=window.THREE;const $=id=>document.getElementById(id), show=id=>['home','hud','modal'].forEach(k=>$(k).hidden=k!==id)
 const classes=['Танк','Маг','Ассасин','Егор-кист','Звезда'],arts=['a29f','bb05','65ea','',''],sets=[['Солнечный страж','Базальт','Лесной дух','Страж затмения'],['Луна','Солнце','Лёд'],['Ворон','Лисица','Богомол'],[],[]],colors=[[0xeeb958,0xe86620,0x688f47,0xffb82b],[0x9478f0,0xf76b37,0x6adfff],[0x7637ab,0xe64a37,0x31bf84],[],[]]
 const skills=[['Щит','Гром'],['Нова','Лёд'],['Рывок','Тень'],['Голова','Барабаны'],['Лучи','Взрыв']],stats=[[260,4,3.6,24,.64],[155,4.7,17,16,.52],[180,6.4,3,13,.27],[220,4.8,3.3,22,.62],[320,4.8,3.4,24,.64]]
@@ -2069,7 +2075,8 @@ function leaveRoom(){
  $('shop').hidden=false;$('attack').textContent='Атака';menu()
 }
 function buildInviteLink(n){
- const base=new URL(window.location.href)
+ const here=new URL(window.location.href)
+ const base=new URL(here.pathname+here.search,n.inviteOrigin||here.origin)
  base.hash=''
  base.searchParams.delete('textures')
  const gp=n.guestPick===-1?'free':String(n.guestPick)
@@ -2136,7 +2143,8 @@ function showNetworkStatus(n){
  n.meter=now
  const route=n.conn.route
  const ping=n.conn.rtt??(route==='Firebase'?n.rtt:undefined)
- $('status').textContent=(route==='P2P'?'Напрямую':'Через сервер')+(Number.isFinite(ping)?' · '+Math.round(ping)+' мс':'')
+ const label=route==='P2P'?'Напрямую':route==='relay'?'Игровой сервер':'Через сервер'
+ $('status').textContent=label+(Number.isFinite(ping)?' · '+Math.round(ping)+' мс':'')
 }
 $('room').onclick=()=>{
  if(skin&&!save.owned.includes(setId(hero,skin))){menu(hero,0);return}
@@ -2145,8 +2153,10 @@ $('room').onclick=()=>{
  const retry=$('room').onclick
  modal('Создаём комнату…',[['Отмена',leaveRoom]])
  n.connTimeout=setTimeout(()=>roomError(n,'Сервер комнаты не отвечает.',retry),10000)
- n.conn=roomConnection(n.id,true,null,{
-  onReady(){
+ n.conn=connectRoom(n.id,true,null,{
+  async onReady(){
+   n.inviteOrigin=await inviteOrigin
+   if(net!==n||n.failed)return
    clearTimeout(n.connTimeout)
    showInvite()
    n.sendTimer=setInterval(()=>roomTick(n),33)
@@ -2161,12 +2171,12 @@ function connectGuest(n){
  const retry=()=>connectGuest(n)
  modal('Подключение к комнате…',[['В меню',leaveRoom]])
  n.connTimeout=setTimeout(()=>roomError(n,'Ведущий не начал матч. Убедитесь, что у друга открыта комната.',retry),12000)
- n.conn=roomConnection(n.id,false,n.session,{
+ n.conn=connectRoom(n.id,false,n.session,{
   onReady(){
    angle=Math.PI;pitch=0;reset()
    roomTick(n)
    n.sendTimer=setInterval(()=>roomTick(n),33)
-   n.conn.startDirect()
+   n.conn.startDirect?.()
   },
   onPacket:msg=>receivePacket(n,msg),
   onError:message=>roomError(n,message,n.active?null:retry)
@@ -2227,7 +2237,7 @@ function receivePacket(n,msg){
   if(n.session&&msg.session!==n.session&&now-n.stamp<4500)return
   if(n.session!==msg.session){
    n.session=msg.session
-   n.conn.setGuest(msg.session)
+   n.conn.setGuest?.(msg.session)
    n.used=n.active?[...msg.press]:[0,0,0]
   }
   n.remote=msg;n.lastSeq=msg.seq;n.stamp=now
