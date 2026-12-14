@@ -2,6 +2,8 @@ import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
+import { homedir } from 'node:os'
+import { join as joinPath } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 
 const host = process.env.HOST || '127.0.0.1'
@@ -16,6 +18,15 @@ const server = createServer(async (request, response) => {
  const path = url.pathname
  if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end()
  if (path === '/health') return response.writeHead(200).end('ok')
+ if (path === '/Oskolok-developer.zip') {
+  const archive = joinPath(homedir(), 'Desktop', 'Oskolok-developer.zip')
+  try {
+   const info = await stat(archive)
+   response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': info.size, 'Content-Disposition': 'attachment; filename="Oskolok-developer.zip"' })
+   if (request.method === 'HEAD') return response.end()
+   return createReadStream(archive).on('error', () => response.destroy()).pipe(response)
+  } catch { return response.writeHead(404).end() }
+ }
  if (path === '/relay-info') {
   let inviteOrigin
   try {
@@ -99,7 +110,7 @@ function join(ws, id, role, key) {
   }
   const peer = room[other]
   if (!open(peer) || peer.bufferedAmount > 65536) return
-  if (message?.type === 'packet' || message?.type === 'ping' || message?.type === 'pong') peer.send(data, { binary: false })
+  if (message?.type === 'packet' || message?.type === 'ping' || message?.type === 'pong' || message?.type === 'signal') peer.send(data, { binary: false })
  })
  ws.on('close', () => {
   if (rooms.get(id) !== room || room[role] !== ws) return
