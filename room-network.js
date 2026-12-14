@@ -2,6 +2,70 @@ const databaseHost = 'oskolok-66df3-default-rtdb.europe-west1.firebasedatabase.a
 const databaseName = 'oskolok-66df3-default-rtdb'
 const livePacket = packet => Number.isSafeInteger(packet?.seq)
 
+function mqttRelay(roomId, host, onMessage) {
+ const encode = new TextEncoder(), decode = new TextDecoder()
+ const topic = 'oskolok/duel/' + roomId + (host ? '/host' : '/guest')
+ const incoming = 'oskolok/duel/' + roomId + (host ? '/guest' : '/host')
+ let socket, ready = false, closed = false, retry, timer, lastMessage = 0
+ const field = value => {
+  const bytes = encode.encode(value)
+  return [bytes.length >> 8, bytes.length & 255, ...bytes]
+ }
+ function packet(type, body) {
+  let length = body.length, header = []
+  do { let byte = length % 128; length = Math.floor(length / 128); if (length) byte |= 128; header.push(byte) } while (length)
+  return new Uint8Array([type, ...header, ...body])
+ }
+ function connect() {
+  if (closed) return
+  let current
+  try { current = socket = new WebSocket('wss://broker.emqx.io:8084/mqtt', ['mqtt']) }
+  catch { retry = setTimeout(connect, 2500); return }
+  current.binaryType = 'arraybuffer'
+  current.onopen = () => current.send(packet(0x10, [0,4,77,81,84,84,4,2,0,60,...field('osk-' + crypto.randomUUID().replaceAll('-',''))]))
+  current.onmessage = event => {
+   if (socket !== current || !(event.data instanceof ArrayBuffer)) return
+   const bytes = new Uint8Array(event.data)
+   let offset = 0
+   while (offset < bytes.length) {
+    const header = bytes[offset++], type = header >> 4
+    let length = 0, factor = 1, byte
+    do { if (offset >= bytes.length) return; byte = bytes[offset++]; length += (byte & 127) * factor; factor *= 128 } while (byte & 128)
+    const end = offset + length
+    if (end > bytes.length) return
+    if (type === 2 && bytes[offset + 1] === 0) current.send(packet(0x82, [0,1,...field(incoming),0]))
+    else if (type === 9 && bytes[offset + 2] !== 128) ready = true
+    else if (type === 3 && length >= 2) {
+     const size = (bytes[offset] << 8) | bytes[offset + 1]
+     const name = decode.decode(bytes.subarray(offset + 2, offset + 2 + size))
+     const start = offset + 2 + size + (((header >> 1) & 3) ? 2 : 0)
+     if (name === incoming && start <= end) {
+      try { const message = JSON.parse(decode.decode(bytes.subarray(start, end))); lastMessage = performance.now(); onMessage(message) } catch {}
+     }
+    }
+    offset = end
+   }
+  }
+  current.onclose = () => {
+   if (socket !== current) return
+   ready = false; lastMessage = 0; clearInterval(timer)
+   if (!closed) retry = setTimeout(connect, 2500)
+  }
+  current.onerror = () => current.close()
+  timer = setInterval(() => { if (current.readyState === WebSocket.OPEN) current.send(new Uint8Array([0xc0,0])) }, 20000)
+ }
+ connect()
+ return {
+  get active() { return ready && performance.now() - lastMessage < 3000 },
+  send(value) {
+   if (!ready || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 16384) return false
+   const body = [...field(topic), ...encode.encode(JSON.stringify(value))]
+   try { socket.send(packet(0x30, body)); return true } catch { return false }
+  },
+  close() { closed = true; clearInterval(timer); clearTimeout(retry); socket?.close() }
+ }
+}
+
 export function roomConnection(id, host, session, { onReady, onPacket, onError }) {
  const root = '/rooms/' + id
  const incoming = root + (host ? '/g2h' : '/h2g')
@@ -14,6 +78,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  let pc, data, reliable, remoteSession, lastOffer, signal, directAt = -Infinity
  let pingAt = -Infinity, pendingPing, rtt
  let signalQueue = Promise.resolve(), remoteCandidates = new Set()
+ const mqtt = mqttRelay(id, host, packet => onPacket(packet))
 
  function report(message) {
   close()
@@ -216,6 +281,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
 
  function close() {
   closed = true
+  mqtt.close()
   closeDirect()
   clearInterval(keepalive); clearTimeout(reconnectTimer); clearTimeout(handshakeTimer)
   if (host && opened) write(root, null)
@@ -227,7 +293,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  openSocket()
  return {
   get open() { return !closed && (ready || data?.readyState === 'open') },
-  get route() { return direct() ? 'P2P' : 'Firebase' },
+  get route() { return direct() ? 'P2P' : mqtt.active ? 'MQTT' : 'Firebase' },
   get rtt() { return direct() ? rtt : undefined },
   startDirect() { if (!host && !pc && !closed) void offerDirect() },
   setGuest(value) {
@@ -240,6 +306,8 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
    ping()
    if (!livePacket(packet)) sendDirect(reliable, packet)
    else if (direct()) { sendDirect(data, packet); return }
+   const sent = mqtt.send(packet)
+   if (livePacket(packet) && sent && mqtt.active) return
    if (!ready) return
    // Firebase's wire format can turn arrays into objects with numeric keys.
    const payload = JSON.stringify(packet)
