@@ -601,17 +601,20 @@ const box=(p,...v)=>mesh(p,cube,...v)
 const scenery=[],obstacles=[]
 let seed=1984
 function rng(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
+const fullResolution=new URLSearchParams(window.location.search).get('textures')==='4k'&&renderer.capabilities.maxTextureSize>=4096
+const worldTextures='./textures/'+(fullResolution?'4k':'1k')+'/'
 const maps=new Map()
-function photo(name,count=1,normal=false){
- let id=name+count+normal
+function photo(name,count=1,normal=false,folder='./'){
+ const path=folder+name+(normal?'-normal':'')+'.webp'
+ const id=path+'@'+count
  if(maps.has(id))return maps.get(id)
- const tex=new T.TextureLoader().load('./'+name+(normal?'-normal':'')+'.webp')
+ const tex=new T.TextureLoader().load(path)
  tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(count,count)
  if(!normal)tex.colorSpace=T.SRGBColorSpace
  tex.anisotropy=4;maps.set(id,tex);return tex
 }
 function stone(id,n=1,tint=0xffffff){
- const mat=new T.MeshStandardMaterial({map:photo(id,n),normalMap:photo(id,n,true),color:tint,roughness:.89})
+ const mat=new T.MeshStandardMaterial({map:photo(id,n,false,worldTextures),normalMap:photo(id,n,true,worldTextures),color:tint,roughness:.89})
  mat.normalScale.set(.72,.72);return mat
 }
 const bark=stone(egypt?'palm_bark':'pine_bark'),rock=stone(egypt?'large_sandstone_blocks':'mossy_stone_wall'),slabs=stone(egypt?'red_sandstone_pavement':'grassy_cobblestone'),grass=stone(egypt?'coast_sand_01':'grass_ground',18)
@@ -2066,9 +2069,11 @@ function leaveRoom(){
  $('shop').hidden=false;$('attack').textContent='Атака';menu()
 }
 function buildInviteLink(n){
- const base=window.location.href.split('#')[0]
+ const base=new URL(window.location.href)
+ base.hash=''
+ base.searchParams.delete('textures')
  const gp=n.guestPick===-1?'free':String(n.guestPick)
- return base+'#duel='+n.id+'.'+(egypt?'temple':'forest')+'.'+bossLvl+'.'+gp
+ return base.href+'#duel='+n.id+'.'+(egypt?'temple':'forest')+'.'+bossLvl+'.'+gp
 }
 function showInvite(){
  const n=net;if(!n)return
