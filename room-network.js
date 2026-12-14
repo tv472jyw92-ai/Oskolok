@@ -78,7 +78,12 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  let pc, data, reliable, remoteSession, lastOffer, signal, directAt = -Infinity
  let pingAt = -Infinity, pendingPing, rtt
  let signalQueue = Promise.resolve(), remoteCandidates = new Set()
- const mqtt = mqttRelay(id, host, packet => onPacket(packet))
+ const mqtt = mqttRelay(id, host, packet => {
+  if (packet?.networkSignal) {
+   if (host) lastOffer = packet.networkSignal
+   queueSignal(packet.networkSignal)
+  } else onPacket(packet)
+ })
 
  function report(message) {
   close()
@@ -99,6 +104,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  }
 
  function writeSignal() {
+  if (signal) mqtt.send({networkSignal: signal})
   if (ready && signal) write(signalOut, signal, status => {
    if (status !== 'ok' && pc) closeDirect()
   })
@@ -304,6 +310,10 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
   send(packet) {
    if (closed) return
    ping()
+   if (!direct() && signal && performance.now() - (this.lastSignalAt || 0) > 2000) {
+    mqtt.send({networkSignal: signal})
+    this.lastSignalAt = performance.now()
+   }
    if (!livePacket(packet)) sendDirect(reliable, packet)
    else if (direct()) { sendDirect(data, packet); return }
    const sent = mqtt.send(packet)

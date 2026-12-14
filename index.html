@@ -325,7 +325,7 @@ window.sound=(()=>{
 
 </script>
 <script type="module">
-import { roomConnection } from "./room-network.js?v=mqtt1"
+import { roomConnection } from "./room-network.js?v=mqtt2"
 import { relayConnection } from "./relay-network.js"
 const connectRoom=new URLSearchParams(window.location.search).get('relay')==='1'?relayConnection:roomConnection
 const localRelay=connectRoom===relayConnection&&['127.0.0.1','localhost','[::1]'].includes(window.location.hostname)
