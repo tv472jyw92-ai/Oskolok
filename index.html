@@ -607,8 +607,7 @@ const box=(p,...v)=>mesh(p,cube,...v)
 const scenery=[],obstacles=[]
 let seed=1984
 function rng(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
-const fullResolution=new URLSearchParams(window.location.search).get('textures')==='4k'&&renderer.capabilities.maxTextureSize>=4096
-const worldTextures='./textures/'+(fullResolution?'4k':'1k')+'/'
+const worldTextures='./textures/1k/'
 const maps=new Map()
 function photo(name,count=1,normal=false,folder='./'){
  const path=folder+name+(normal?'-normal':'')+'.webp'

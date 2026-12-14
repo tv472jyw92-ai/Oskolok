@@ -1,6 +1,6 @@
 # World materials
 
-The game loads the WebP diffuse and OpenGL normal maps in `1k/` by default. `?textures=4k` selects maps in `4k/` on devices that support 4096-pixel textures. Both sets come from the original 4K downloads listed below. These materials are [CC0](https://polyhaven.com/license).
+The game loads WebP diffuse and OpenGL normal maps in `1k/`. They come from the Poly Haven materials listed below, which are [CC0](https://polyhaven.com/license).
 
 | Game material | Poly Haven source |
 | --- | --- |
