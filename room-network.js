@@ -13,6 +13,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  const requests = new Map()
  let pc, data, reliable, remoteSession, lastOffer, signal, directAt = -Infinity
  let pingAt = -Infinity, pendingPing, rtt
+ let signalQueue = Promise.resolve(), remoteCandidates = new Set()
 
  function report(message) {
   close()
@@ -91,7 +92,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
     const path = '/' + (body.b?.p ?? '').replace(/^\/+/, '')
     if (path === signalIn) {
      if (host) lastOffer = body.b.d
-     void acceptSignal(body.b.d)
+     queueSignal(body.b.d)
     }
     if (path === incoming && typeof body.b.d === 'string') {
      let packet
@@ -112,6 +113,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
   const connection = pc
   pc = data = reliable = null
   directAt = -Infinity; signal = null; rtt = pendingPing = undefined
+  remoteCandidates = new Set()
   connection?.close()
  }
 
@@ -157,20 +159,20 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  }
 
  async function publishDescription(connection, description, peerSession) {
+  const candidates = []
+  connection.onicecandidate = event => {
+   if (!event.candidate || closed || pc !== connection) return
+   candidates.push(event.candidate.toJSON())
+   if (signal) { signal.candidates = JSON.stringify(candidates); writeSignal() }
+  }
   await connection.setLocalDescription(description)
-  if (connection.iceGatheringState !== 'complete') await new Promise(resolve => {
-   const done = () => {
-    clearTimeout(timer)
-    connection.removeEventListener('icegatheringstatechange', changed)
-    resolve()
-   }
-   const changed = () => { if (connection.iceGatheringState === 'complete') done() }
-   const timer = setTimeout(done, 2800)
-   connection.addEventListener('icegatheringstatechange', changed)
-  })
   if (closed || pc !== connection) return
-  signal = { session: peerSession, sdp: connection.localDescription.sdp, type: description.type }
+  signal = { session: peerSession, sdp: connection.localDescription.sdp, type: description.type, candidates: JSON.stringify(candidates) }
   writeSignal()
+ }
+
+ function queueSignal(value) {
+  signalQueue = signalQueue.then(() => acceptSignal(value)).catch(error => console.warn('WebRTC signal:', error))
  }
 
  async function offerDirect() {
@@ -197,6 +199,18 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
    } else if (!host && type === 'answer' && value.session === session && connection?.signalingState === 'have-local-offer') {
     await connection.setRemoteDescription({ type, sdp })
    }
+   if (!connection?.remoteDescription || (host ? value.session !== remoteSession : value.session !== session)) return
+   let candidates = []
+   if (typeof value.candidates === 'string') {
+    try { candidates = JSON.parse(value.candidates) } catch { return }
+   }
+   if (!Array.isArray(candidates)) return
+   for (const candidate of candidates) {
+    const key = JSON.stringify(candidate)
+    if (remoteCandidates.has(key)) continue
+    remoteCandidates.add(key)
+    await connection.addIceCandidate(candidate)
+   }
   } catch { if (pc === connection) closeDirect() }
  }
 
@@ -219,7 +233,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
   setGuest(value) {
    if (remoteSession === value) return
    closeDirect(); remoteSession = value
-   if (value) void acceptSignal(lastOffer)
+   if (value) queueSignal(lastOffer)
   },
   send(packet) {
    if (closed) return
