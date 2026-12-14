@@ -325,6 +325,7 @@ window.sound=(()=>{
 
 </script>
 <script type="module">
+import { roomConnection } from "./room-network.js"
 const T=window.THREE;const $=id=>document.getElementById(id), show=id=>['home','hud','modal'].forEach(k=>$(k).hidden=k!==id)
 const classes=['Танк','Маг','Ассасин','Егор-кист','Звезда'],arts=['a29f','bb05','65ea','',''],sets=[['Солнечный страж','Базальт','Лесной дух','Страж затмения'],['Луна','Солнце','Лёд'],['Ворон','Лисица','Богомол'],[],[]],colors=[[0xeeb958,0xe86620,0x688f47,0xffb82b],[0x9478f0,0xf76b37,0x6adfff],[0x7637ab,0xe64a37,0x31bf84],[],[]]
 const skills=[['Щит','Гром'],['Нова','Лёд'],['Рывок','Тень'],['Голова','Барабаны'],['Лучи','Взрыв']],stats=[[260,4,3.6,24,.64],[155,4.7,17,16,.52],[180,6.4,3,13,.27],[220,4.8,3.3,22,.62],[320,4.8,3.4,24,.64]]
@@ -1811,7 +1812,7 @@ $('shop').onclick=storeItems
 function msg(s,d=1.3){$('notice').textContent=s;logUntil=t+d}
 function finish(win,why){if(!running)return;pause()
  if(net?.host){
-  let n=net;if(n.conn?.open)try{n.conn.send({result:win?"host":"guest"})}catch{}
+  let n=net;n.conn?.send({session:n.session,result:win?"host":"guest"});clearInterval(n.sendTimer)
   n.ended=true
   if(win){save.wins++;save.chests++;save.coins+=100}else{save.coins+=35}
   persist()
@@ -1917,14 +1918,14 @@ function stick(e){let r=$('stick').getBoundingClientRect(),x=e.clientX-r.left-r.
 $('app').onpointerdown=e=>{
  if(!playing()||['shop','exit'].includes(e.target.id))return
  let id=e.pointerId;e.target.setPointerCapture(id)
- if(e.target.closest('#stick')){joy=id;stick(e)}
+ if(e.target.closest('#stick')){joy=id;stick(e);flushInput()}
  else if(e.target.id==='attack'){fire=id;attack(0)}
  else if(e.target.id==='skill1')attack(1)
  else if(e.target.id==='skill2')attack(2)
  else if(look==null){look=id;lx=e.clientX;ly=e.clientY}
 }
 window.onpointermove=e=>{if(!playing())return;if(e.pointerId===joy)stick(e);if(e.pointerId===look){angle-=(e.clientX-lx)*.008;pitch=T.MathUtils.clamp(pitch-(e.clientY-ly)*.005,-.63,.63);lx=e.clientX;ly=e.clientY}}
-window.onpointerup=window.onpointercancel=window.onlostpointercapture=e=>{let id=e.pointerId;if(id===joy){walk=[0,0];joy=null;$('knob').style.transform=''}if(look===id)look=null;if(fire===id)fire=null}
+window.onpointerup=window.onpointercancel=window.onlostpointercapture=e=>{let id=e.pointerId;if(id===joy){walk=[0,0];joy=null;$('knob').style.transform='';flushInput()}if(look===id)look=null;if(fire===id){fire=null;flushInput()}}
 function playing(){return running||!!(net&&!net.host&&net.active&&!net.ended&&!net.failed)}
 function rotateCamera(dt){
  angle+=dt*2.35*((keys.ArrowLeft||0)-(keys.ArrowRight||0))
@@ -2052,73 +2053,14 @@ function frame(now){
  $('shop').textContent='⚒ '+gold
  for(let i=1;i<=2;i++)$('skill'+i).textContent=cd[i]?cd[i].toFixed(1):skills[hero][i-1]
  $('attack').style.opacity=cd[0]?.65:1
- if(net?.host&&net.conn?.open&&net.remote?.seq!==net.lastSentInput){
-  try{net.conn.send(statePacket())}catch{}net.sentAt=performance.now();net.lastSentInput=net.remote?.seq
- }
  drawRadar();renderer.render(scene,cam)
 }
 
 // Invitation and authoritative two-player simulation. Secrets stay in the fragment.
 const ticket=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('')
-// Native Firebase Realtime Database WebSocket protocol (v5 over WSS port 443)
-// Zero HTTP overhead, zero CORS preflights, non-blocking instant push (~5x lower ping than REST!)
-const FB_HOST='oskolok-66df3-default-rtdb.europe-west1.firebasedatabase.app'
-const FB_NS='oskolok-66df3-default-rtdb'
-function fbRelay(roomId,isHost,onOpen,onMsg,onErr){
- const roomPath='/rooms/'+roomId
- const subPath=roomPath+'/'+(isHost?'g2h':'h2g')
- const pubPath=roomPath+'/'+(isHost?'h2g':'g2h')
- let ws=null,ready=false,closed=false,reqId=0,pingTimer=null,reconTimer=null,openedOnce=false,gotRoomCheck=isHost
- function sendRaw(obj){if(ws?.readyState===1)try{ws.send(JSON.stringify(obj))}catch{}}
- function connect(host){
-  if(closed)return
-  try{ws=new WebSocket('wss://'+host+'/.ws?v=5&ns='+FB_NS)}catch{onErr?.('WebSocket недоступен');return}
-  ws.onmessage=ev=>{
-   if(closed||typeof ev.data!=='string')return
-   let m;try{m=JSON.parse(ev.data)}catch{return}
-   if(m.t==='c'){
-    const cmd=m.d?.t
-    if(cmd==='r'&&m.d.d){try{ws.close()}catch{};connect(m.d.d);return}
-    if(cmd==='h'){
-     reqId=0
-     sendRaw({t:'d',d:{r:++reqId,a:'q',b:{p:subPath,h:''}}})
-     if(isHost){
-      sendRaw({t:'d',d:{r:++reqId,a:'p',b:{p:pubPath,d:{lobby:true,ts:Date.now()}}}})
-      sendRaw({t:'d',d:{r:++reqId,a:'p',b:{p:subPath,d:null}}})
-     }
-     ready=true
-     if(!openedOnce){openedOnce=true;onOpen?.()}
-     clearInterval(pingTimer)
-     pingTimer=setInterval(()=>{if(ws?.readyState===1)try{ws.send('0')}catch{}},18000)
-    }
-   }else if(m.t==='d'&&m.d?.a==='d'){
-    const data=m.d.b?.d
-    if(data&&typeof data==='object'){gotRoomCheck=true;onMsg?.(data)}
-   }
-  }
-  ws.onerror=()=>{}
-  ws.onclose=()=>{
-   ready=false;clearInterval(pingTimer)
-   if(!closed){clearTimeout(reconTimer);reconTimer=setTimeout(()=>connect(FB_HOST),900)}
-  }
- }
- connect(FB_HOST)
- return {
-  get open(){return ready&&!closed&&ws?.readyState===1},
-  send(obj){if(ready&&!closed&&ws?.readyState===1)sendRaw({t:'d',d:{r:++reqId,a:'p',b:{p:pubPath,d:obj}}})},
-  reconnect(){if(!closed&&(!ws||ws.readyState>1))connect(FB_HOST)},
-  close(){
-   closed=true;ready=false
-   clearInterval(pingTimer);clearTimeout(reconTimer)
-   if(isHost&&ws?.readyState===1)sendRaw({t:'d',d:{r:++reqId,a:'p',b:{p:roomPath,d:null}}})
-   try{ws?.close()}catch{}
-  }
- }
-}
 function leaveRoom(){
  const n=net
- clearTimeout(n?.connTimeout)
- try{n?.conn?.close()}catch{}
+ stopRoomConnection(n)
  net=null;pause();reset()
  if(n&&!n.host)try{window.history.replaceState(null,'',window.location.pathname+window.location.search)}catch{}
  $('shop').hidden=false;$('attack').textContent='Атака';menu()
@@ -2158,56 +2100,71 @@ function showInvite(){
 document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&net?.conn)net.conn.reconnect()
 })
+function stopRoomConnection(n){
+ clearTimeout(n?.connTimeout);clearInterval(n?.sendTimer)
+ n?.conn?.close()
+ if(n)n.conn=null
+}
+function roomError(n,message,retry){
+ if(net!==n||n.ended)return
+ stopRoomConnection(n)
+ n.failed=true
+ if(n.active)pause()
+ const buttons=retry?[['Повторить',retry],['В меню',leaveRoom]]:[['В меню',leaveRoom]]
+ modal(message,buttons)
+}
+function roomTick(n){
+ if(net!==n||n.ended||n.failed)return
+ if(n.active&&performance.now()-n.stamp>20000){
+  roomError(n,n.host?'Друг отключился.':'Связь с ведущим потеряна.')
+  return
+ }
+ if(!n.conn?.open)return
+ if(n.host&&n.active){
+  n.conn.send(statePacket())
+  showNetworkStatus(n)
+ }else if(!n.host)n.conn.send(controls(n))
+}
+function showNetworkStatus(n){
+ const now=performance.now()
+ if(now-(n.meter??-Infinity)<500)return
+ n.meter=now
+ const route=n.conn.route
+ const ping=n.conn.rtt??(route==='Firebase'?n.rtt:undefined)
+ $('status').textContent=(route==='P2P'?'Напрямую':'Через сервер')+(Number.isFinite(ping)?' · '+Math.round(ping)+' мс':'')
+}
 $('room').onclick=()=>{
  if(skin&&!save.owned.includes(setId(hero,skin))){menu(hero,0);return}
+ stopRoomConnection(net)
  const n=net={host:true,id:ticket(),seq:0,guestPick:-1}
+ const retry=$('room').onclick
  modal('Создаём комнату…',[['Отмена',leaveRoom]])
- n.connTimeout=setTimeout(()=>{
-  if(net===n&&!n.connected)modal('Сервер не отвечает. Проверь интернет и попробуй снова.',[['Повторить',$('room').onclick],['В меню',leaveRoom]])
- },10000)
- n.conn=fbRelay(n.id,true,()=>{
-  if(net!==n||n.connected)return
-  clearTimeout(n.connTimeout);n.connected=true
-  n.link=buildInviteLink(n)
-  showInvite()
-  const sendLoop=()=>{
-   if(net!==n||n.ended||n.failed)return
-   if(n.active&&n.conn?.open){
-    const now=performance.now()
-    if(now-(n.sentAt||0)>=60){n.conn.send(statePacket());n.sentAt=now}
-   }
-   setTimeout(sendLoop,25)
-  }
-  sendLoop()
- },msg=>{if(net===n&&!n.ended)receivePacket(n,msg)},err=>{
-  clearTimeout(n.connTimeout)
-  if(net===n&&!n.ended)modal(err,[['Повторить',$('room').onclick],['В меню',leaveRoom]])
+ n.connTimeout=setTimeout(()=>roomError(n,'Сервер комнаты не отвечает.',retry),10000)
+ n.conn=roomConnection(n.id,true,null,{
+  onReady(){
+   clearTimeout(n.connTimeout)
+   showInvite()
+   n.sendTimer=setInterval(()=>roomTick(n),33)
+  },
+  onPacket:msg=>receivePacket(n,msg),
+  onError:message=>roomError(n,message,n.active?null:retry)
  })
 }
 function connectGuest(n){
- clearTimeout(n.connTimeout)
- try{n.conn?.close()}catch{}
- modal('Подключение к комнате '+bossName()+'…',[['В меню',leaveRoom]])
- n.connTimeout=setTimeout(()=>{
-  if(net===n&&!n.active){
-   modal('Ведущий не отвечает.<br>Убедитесь, что у друга открыт экран комнаты, и нажмите «Повторить».',[['Повторить',()=>connectGuest(n)],['В меню',leaveRoom]])
-  }
- },12000)
- n.conn=fbRelay(n.id,false,()=>{
-  if(net!==n)return
-  n.connected=true;angle=Math.PI;pitch=0;reset();n.wait=true;pullGuest(n)
-  $('modal').firstChild.textContent='Комната найдена · Входим в матч…'
-  const sendLoop=()=>{
-   if(net!==n||n.ended||n.failed)return
-   if(n.conn?.open)n.conn.send(controls(n))
-   setTimeout(sendLoop,55)
-  }
-  sendLoop()
- },msg=>{
-  if(net===n&&!n.ended){clearTimeout(n.connTimeout);receivePacket(n,msg)}
- },err=>{
-  clearTimeout(n.connTimeout)
-  if(net===n&&!n.ended)modal(err,[['Повторить',()=>connectGuest(n)],['В меню',leaveRoom]])
+ stopRoomConnection(n)
+ n.failed=false
+ const retry=()=>connectGuest(n)
+ modal('Подключение к комнате…',[['В меню',leaveRoom]])
+ n.connTimeout=setTimeout(()=>roomError(n,'Ведущий не начал матч. Убедитесь, что у друга открыта комната.',retry),12000)
+ n.conn=roomConnection(n.id,false,n.session,{
+  onReady(){
+   angle=Math.PI;pitch=0;reset()
+   roomTick(n)
+   n.sendTimer=setInterval(()=>roomTick(n),33)
+   n.conn.startDirect()
+  },
+  onPacket:msg=>receivePacket(n,msg),
+  onError:message=>roomError(n,message,n.active?null:retry)
  })
 }
 function showGuestLobby(n){
@@ -2240,7 +2197,7 @@ function inviteScreen(){
  const rawPick=match[4]
  const forcedPick=(rawPick!==undefined&&rawPick!=='free')?Number(rawPick):-1
  const defaultPick=forcedPick>=0?forcedPick:(bossLvl===2?4:3)
- const n=net={host:false,id,seq:Date.now()*100,press:[0,0,0],pick:defaultPick,forcedPick}
+ const n=net={host:false,id,session:ticket(),seq:Date.now()*100,press:[0,0,0],pick:defaultPick,forcedPick}
  guestRole=defaultPick;syncBossModel()
  showGuestLobby(n)
 }
@@ -2248,36 +2205,45 @@ const roundNet=x=>Math.round(x*100)/100
 let nextUnitId=0
 function statePacket(){
  const units=mobs.filter(m=>m.hp>0).map(m=>[m.side||0,m.lane??0,m.small?1:0,m.camp?camps.indexOf(m):-1,roundNet(m.pos.x),roundNet(m.pos.y),roundNet(m.pos.z),roundNet(m.body.rotation.y),m.hp,m.slime?roundNet(m.blob.position.y):0,roundNet(m.body.rotation.x),m.netId??=++nextUnitId])
- return {seq:++net.seq,echo:net.processedAt,locked:!!(wind||charge),speed:stats[activeBotRole()][1]*(slow>0?.5:1),t,running,hero,skin,gr:activeBotRole(),hp,max,foe,down,revive,a:angle,p:p.toArray(),q:q.toArray(),yaw:bot.rotation.y,door:door.rotation.y,h:homeBase.hp,e:enemyBase.hp,units,cd:[botCD,headState==='hold'?0:orbTimer,blastTimer],action,combo,guard,orb:headState!=='idle'?[roundNet(iceOrb.position.x),roundNet(iceOrb.position.y),roundNet(iceOrb.position.z),roundNet(headScale),headState==='hold'?1:0]:null,frost:charge?frost.position.toArray():null}
+ return {seq:++net.seq,session:net.session,sent:performance.now(),reply:net.remote?.sent,echo:net.processedAt,locked:!!(wind||charge),speed:stats[activeBotRole()][1]*(slow>0?.5:1),t,running,hero,skin,gr:activeBotRole(),hp,max,foe,down,revive,a:angle,p:p.toArray(),q:q.toArray(),yaw:bot.rotation.y,door:door.rotation.y,h:homeBase.hp,e:enemyBase.hp,units,cd:[botCD,headState==='hold'?0:orbTimer,blastTimer],action,combo,guard,orb:headState!=='idle'?[roundNet(iceOrb.position.x),roundNet(iceOrb.position.y),roundNet(iceOrb.position.z),roundNet(headScale),headState==='hold'?1:0]:null,frost:charge?frost.position.toArray():null}
 }
 function controls(n){
  const input=[walk[0]+(keys.KeyD||0)-(keys.KeyA||0),walk[1]+(keys.KeyS||0)-(keys.KeyW||0)]
- return {seq:++n.seq,sent:performance.now(),input,angle,press:n.press,fire:fire!=null||!!keys.Space,pick:n.forcedPick>=0?n.forcedPick:n.pick}
+ return {seq:++n.seq,session:n.session,sent:performance.now(),reply:n.snapshot?.sent,input,angle,press:n.press,fire:fire!=null||!!keys.Space,pick:n.forcedPick>=0?n.forcedPick:n.pick}
 }
 function receivePacket(n,msg){
- if(!msg||msg.lobby)return
- if(msg.result&&!n.host){guestFinish(n,msg);return}
+ if(net!==n||n.ended||n.failed||!msg||msg.lobby)return
+ if(!n.host&&msg.session!==n.session)return
+ if(!n.host&&(msg.result==='guest'||msg.result==='host')){guestFinish(n,msg);return}
  if(!Number.isSafeInteger(msg.seq)||msg.seq<=(n.lastSeq||0))return
  const now=performance.now()
  if(n.host){
-  if(!Array.isArray(msg.input)||!Array.isArray(msg.press))return
-  n.remote=msg
+  if(!Array.isArray(msg.input)||!Array.isArray(msg.press)||typeof msg.session!=='string'||!/^[a-f0-9]{12}$/.test(msg.session))return
+  if(n.session&&msg.session!==n.session&&now-n.stamp<4500)return
+  if(n.session!==msg.session){
+   n.session=msg.session
+   n.conn.setGuest(msg.session)
+   n.used=n.active?[...msg.press]:[0,0,0]
+  }
+  n.remote=msg;n.lastSeq=msg.seq;n.stamp=now
+  if(Number.isFinite(msg.reply)&&msg.reply>=0&&msg.reply<=now)n.rtt=now-msg.reply
   if(!n.active){
    guestRole=(n.guestPick>=0)?n.guestPick:((Number.isInteger(msg.pick)&&msg.pick>=0&&msg.pick<5)?msg.pick:(bossLvl===2?4:3))
    syncBossModel()
-   n.active=true;n.used=[0,0,0];start()
+   n.active=true;start();roomTick(n)
   }
  }else{
   if(!Array.isArray(msg.units)||!Array.isArray(msg.q))return
+  n.snapshot=msg;n.lastSeq=msg.seq;n.stamp=now
+  if(Number.isFinite(msg.reply)&&msg.reply>=0&&msg.reply<=now)n.rtt=now-msg.reply
   if(!n.active){
+   clearTimeout(n.connTimeout)
    if(Number.isInteger(msg.gr)&&msg.gr>=0&&msg.gr<5)guestRole=msg.gr
-   n.active=true;n.wait=false;show('hud');$('shop').hidden=true;$('attack').textContent=names[guestRole][0];sound.track('battle')
+   n.active=true;show('hud');$('shop').hidden=true;$('attack').textContent=names[guestRole][0];sound.track('battle')
    hero=msg.hero;skin=msg.skin;t=msg.t;dress();resetIce();syncBossModel();nextRadar=0
+   pullGuest(n)
   }
-  n.snapshot=msg
-  if(msg.echo)n.rtt=Math.max(0,now-msg.echo)
  }
- n.lastSeq=msg.seq;n.stamp=now
 }
 function flushInput(){
  const n=net
@@ -2285,7 +2251,7 @@ function flushInput(){
  try{n.conn.send(controls(n))}catch{}
 }
 function guestFinish(n,msg){
- n.ended=true;reset();sound.track('grove')
+ n.ended=true;stopRoomConnection(n);reset();sound.track('grove')
  let win=msg.result==='guest'
  if(win&&!localStorage.getItem('won-'+n.id)){
  save.wins++;save.chests++;save.coins+=100;persist();try{localStorage.setItem('won-'+n.id,'1')}catch{}}
@@ -2442,13 +2408,10 @@ function pullGuest(n){
   n.adjust.multiplyScalar(1-blend)
  }
  if(s.running)t=Math.min(s.t+.18,t+dt)
- if(!n.meter||now-n.meter>750){
-  $('status').textContent='Онлайн'+(n.rtt?' · '+Math.round(n.rtt)+' мс':'')
-  n.meter=now
- }
+ showNetworkStatus(n)
  let saved=angle;angle=s.a;pose(dt,.4);angle=saved
  follow(q);drawRadar()
- $('notice').textContent=!s.running?'Ведущий на паузе':now-n.stamp>2500?'Ждём ведущего…':''
+ $('notice').textContent=now-n.stamp>2500?'Восстанавливаем связь…':!s.running?'Ведущий на паузе':''
  renderer.render(scene,cam)
 }
 inviteScreen()
