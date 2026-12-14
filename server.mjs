@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { join as joinPath } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 
-const host = process.env.HOST || '127.0.0.1'
+const host = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1')
 const port = Number(process.env.PORT || 8787)
 const publicUrlFile = process.env.OSKOLOK_PUBLIC_URL_FILE
 const mime = {
