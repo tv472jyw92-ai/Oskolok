@@ -230,7 +230,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
    // Firebase's wire format can turn arrays into objects with numeric keys.
    const payload = JSON.stringify(packet)
    if (livePacket(packet)) {
-    if (gameWrites >= 4 || socket.bufferedAmount > 32768) return
+    if (gameWrites >= 1 || socket.bufferedAmount > 32768) return
     if (write(outgoing, payload, status => {
      gameWrites--
      if (status !== 'ok') { report('Firebase отклонил передачу данных матча.'); return }
