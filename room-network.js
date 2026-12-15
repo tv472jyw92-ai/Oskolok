@@ -2,7 +2,7 @@ const databaseHost = 'oskolok-66df3-default-rtdb.europe-west1.firebasedatabase.a
 const databaseName = 'oskolok-66df3-default-rtdb'
 const livePacket = packet => Number.isSafeInteger(packet?.seq)
 
-function mqttRelay(roomId, host, onMessage) {
+function mqttRelay(roomId, host, onMessage, onReady) {
  const encode = new TextEncoder(), decode = new TextDecoder()
  const topic = 'oskolok/duel/' + roomId + (host ? '/host' : '/guest')
  const incoming = 'oskolok/duel/' + roomId + (host ? '/guest' : '/host')
@@ -34,7 +34,7 @@ function mqttRelay(roomId, host, onMessage) {
     const end = offset + length
     if (end > bytes.length) return
     if (type === 2 && bytes[offset + 1] === 0) current.send(packet(0x82, [0,1,...field(incoming),0]))
-    else if (type === 9 && bytes[offset + 2] !== 128) ready = true
+    else if (type === 9 && bytes[offset + 2] !== 128) { ready = true; onReady() }
     else if (type === 3 && length >= 2) {
      const size = (bytes[offset] << 8) | bytes[offset + 1]
      const name = decode.decode(bytes.subarray(offset + 2, offset + 2 + size))
@@ -56,6 +56,7 @@ function mqttRelay(roomId, host, onMessage) {
  }
  connect()
  return {
+  get connected() { return ready },
   get active() { return ready && performance.now() - lastMessage < 3000 },
   send(value) {
    if (!ready || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 16384) return false
@@ -83,7 +84,11 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
    if (host) lastOffer = packet.networkSignal
    queueSignal(packet.networkSignal)
   } else onPacket(packet)
- })
+ }, markOpen)
+
+ function markOpen() {
+  if (!closed && !opened) { opened = true; onReady() }
+ }
 
  function report(message) {
   close()
@@ -142,7 +147,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
       clearTimeout(handshakeTimer)
       ready = true
       writeSignal()
-      if (!opened) { opened = true; onReady() }
+      markOpen()
      }
      request('q', { p: incoming, h: '' }, confirmed)
      request('q', { p: signalIn, h: '' }, confirmed)
@@ -220,7 +225,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  function createDirect() {
   if (!globalThis.RTCPeerConnection) return null
   const connection = pc = new RTCPeerConnection({
-   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+   iceServers: [{ urls: ['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478'] }]
   })
   pingAt = -Infinity
   connection.onconnectionstatechange = () => {
@@ -261,9 +266,11 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
   const { type, sdp } = value
   let connection = pc
   try {
-   if (host && type === 'offer' && value.session === remoteSession && !connection) {
+   if (host && type === 'offer' && value.session === remoteSession && connection?.offerSdp !== sdp) {
+    closeDirect()
     connection = createDirect()
     if (!connection) return
+    connection.offerSdp = sdp
     connection.ondatachannel = ({ channel }) => attach(channel, connection)
     await connection.setRemoteDescription({ type, sdp })
     await publishDescription(connection, await connection.createAnswer(), remoteSession)
@@ -287,6 +294,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
 
  function close() {
   closed = true
+  clearInterval(retryDirect)
   mqtt.close()
   closeDirect()
   clearInterval(keepalive); clearTimeout(reconnectTimer); clearTimeout(handshakeTimer)
@@ -296,9 +304,15 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  }
 
  const direct = () => data?.readyState === 'open' && performance.now() - directAt < 2500
+ const retryDirect = !host && setInterval(() => {
+  if (!closed && opened && !direct() && (ready || mqtt.connected)) {
+   closeDirect()
+   void offerDirect()
+  }
+ }, 12000)
  openSocket()
  return {
-  get open() { return !closed && (ready || data?.readyState === 'open') },
+  get open() { return !closed && (ready || mqtt.connected || data?.readyState === 'open') },
   get route() { return direct() ? 'P2P' : mqtt.active ? 'MQTT' : 'Firebase' },
   get rtt() { return direct() ? rtt : undefined },
   startDirect() { if (!host && !pc && !closed) void offerDirect() },

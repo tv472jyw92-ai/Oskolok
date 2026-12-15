@@ -325,7 +325,8 @@ window.sound=(()=>{
 
 </script>
 <script type="module">
-import { roomConnection } from "./room-network.js?v=mqtt2"
+import { roomConnection } from "./room-network.js?v=duel3"
+const paired=/^#(host|guest)=([a-f0-9]{24})$/.exec(location.hash)
 import { relayConnection } from "./relay-network.js"
 const connectRoom=new URLSearchParams(window.location.search).get('relay')==='1'?relayConnection:roomConnection
 const localRelay=connectRoom===relayConnection&&['127.0.0.1','localhost','[::1]'].includes(window.location.hostname)
@@ -459,7 +460,7 @@ if($('lvlBtn'))$('lvlBtn').onclick=()=>{
  sound.play('click')
 }
 refreshLvlBtn()
-const egypt=(()=>{try{return localStorage.getItem('arena')!=='forest'}catch{return true}})()
+const egypt=!!paired||(()=>{try{return localStorage.getItem('arena')!=='forest'}catch{return true}})()
 const sound=window.sound
 let hero=0,skin=0,running=false,lastStep=0
 function tone(...args){sound.note(...args)}
@@ -597,7 +598,7 @@ function sparkles(){
  b.animate([{transform:'scale(0)'},{opacity:1,offset:.22},{transform:'translate('+Math.cos(j*2.4)*45+'vmin,'+Math.sin(j*2.4)*45+'vmin) scale(.5)',opacity:0}],{duration:900+Math.random()*530,fill:'forwards'});setTimeout(()=>b.remove(),1500)}
 }
 menu()
-const renderer=new T.WebGLRenderer({antialias:true}),scene=new T.Scene(),cam=new T.PerspectiveCamera(70,1,.04,90)
+const renderer=new T.WebGLRenderer({antialias:!paired}),scene=new T.Scene(),cam=new T.PerspectiveCamera(70,1,.04,90)
 $('app').prepend(renderer.domElement);scene.add(cam);scene.background=new T.Color(0xaddadc);scene.fog=new T.FogExp2(0xbadbd1,.027)
 const sun=new T.DirectionalLight(0xffefd3,2.4);sun.position.set(8,15,6);scene.add(sun,new T.HemisphereLight(0xffffee,0x829994,1.7))
 const cube=new T.BoxGeometry(),gem=new T.OctahedronGeometry(),cone=new T.ConeGeometry(1,1,7),mats={}
@@ -730,7 +731,7 @@ for(let o of scene.children.slice(firstWall)){
 }
 // Bake only the static environment shadow once on mobile.
 if(renderer.shadowMap){
- renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap
+ renderer.shadowMap.enabled=!paired;renderer.shadowMap.type=T.PCFShadowMap
  renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true
  sun.position.multiplyScalar(3)
  sun.castShadow=true;sun.shadow.mapSize.set(1024,1024)
@@ -1799,7 +1800,7 @@ function follow(p=playerPosition()){
 let p=new T.Vector3(),q=bot.position,angle,pitch,hp,max,foe,gold,level,cd,guard,slow,t,botCD,damage,clock,logUntil,wind,damageSource
 let walk=[0,0],joy,look,fire,lx,ly,keys={}
 function reset(){walk=[0,0];keys={};joy=look=fire=null;$('knob').style.transform=''}
-function resize(){let v=visualViewport,w=v?.width||innerWidth,h=v?.height||innerHeight;Object.assign($('app').style,{width:w+'px',height:h+'px',top:(v?.offsetTop||0)+'px',left:(v?.offsetLeft||0)+'px'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.6,Math.sqrt(1800000/(w*h))));renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();reset()}
+function resize(){let v=visualViewport,w=v?.width||innerWidth,h=v?.height||innerHeight;Object.assign($('app').style,{width:w+'px',height:h+'px',top:(v?.offsetTop||0)+'px',left:(v?.offsetLeft||0)+'px'});renderer.setPixelRatio(Math.min(devicePixelRatio,paired?1.25:1.6,Math.sqrt((paired?1000000:1800000)/(w*h))));renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();reset()}
 resize();window.onresize=resize;visualViewport?.addEventListener('resize',resize);window.onorientationchange=()=>setTimeout(resize,300);window.onblur=reset
 function start(){
  if(skin&&!save.owned.includes(setId(hero,skin)))return menu(hero,0)
@@ -2061,6 +2062,9 @@ function frame(now){
  $('shop').textContent='⚒ '+gold
  for(let i=1;i<=2;i++)$('skill'+i).textContent=cd[i]?cd[i].toFixed(1):skills[hero][i-1]
  $('attack').style.opacity=cd[0]?.65:1
+ if(net?.host&&net.conn?.route==='P2P'&&net.processedAt!==net.sentInput){
+  roomTick(net)
+ }
  drawRadar();renderer.render(scene,cam)
 }
 
@@ -2132,7 +2136,11 @@ function roomTick(n){
  }
  if(!n.conn?.open)return
  if(n.host&&n.active){
-  n.conn.send(statePacket())
+  if(n.conn.route!=='P2P'||n.sentInput!==n.processedAt||performance.now()-(n.lastState??-Infinity)>100){
+   n.lastState=performance.now()
+   n.sentInput=n.processedAt
+   n.conn.send(statePacket())
+  }
   showNetworkStatus(n)
  }else if(!n.host)n.conn.send(controls(n))
 }
@@ -2145,11 +2153,12 @@ function showNetworkStatus(n){
  const label=route==='P2P'?'Напрямую':route==='MQTT'?'MQTT сервер':route==='relay'?'Игровой сервер':'Через сервер'
  $('status').textContent=label+(Number.isFinite(ping)?' · '+Math.round(ping)+' мс':'')
 }
-$('room').onclick=()=>{
+$('room').onclick=()=>openRoom()
+function openRoom(id=ticket()){
  if(skin&&!save.owned.includes(setId(hero,skin))){menu(hero,0);return}
  stopRoomConnection(net)
- const n=net={host:true,id:ticket(),seq:0,guestPick:-1}
- const retry=$('room').onclick
+ const n=net={host:true,id,seq:0,guestPick:-1}
+ const retry=()=>openRoom(id)
  modal('Создаём комнату…',[['Отмена',leaveRoom]])
  n.connTimeout=setTimeout(()=>roomError(n,'Сервер комнаты не отвечает.',retry),10000)
  n.conn=connectRoom(n.id,true,null,{
@@ -2157,7 +2166,7 @@ $('room').onclick=()=>{
    n.inviteOrigin=await inviteOrigin
    if(net!==n||n.failed)return
    clearTimeout(n.connTimeout)
-   showInvite()
+   if(!n.active)showInvite()
    n.sendTimer=setInterval(()=>roomTick(n),33)
   },
   onPacket:msg=>receivePacket(n,msg),
@@ -2169,12 +2178,18 @@ function connectGuest(n){
  n.failed=false
  const retry=()=>connectGuest(n)
  modal('Подключение к комнате…',[['В меню',leaveRoom]])
- n.connTimeout=setTimeout(()=>roomError(n,'Ведущий не начал матч. Убедитесь, что у друга открыта комната.',retry),12000)
+ n.connTimeout=setTimeout(()=>roomError(n,'Ведущий не начал матч. Убедитесь, что у друга открыта комната.',retry),paired?180000:12000)
  n.conn=connectRoom(n.id,false,n.session,{
   onReady(){
+   if(paired)modal('Ждём игрока с компьютера…',[['В меню',leaveRoom]])
    angle=Math.PI;pitch=0;reset()
    roomTick(n)
-   n.sendTimer=setInterval(()=>roomTick(n),33)
+   n.sendTimer=setInterval(()=>{
+    if(n.conn?.route==='P2P'||performance.now()-(n.lastControls??-Infinity)>=30){
+     n.lastControls=performance.now()
+     roomTick(n)
+    }
+   },16)
    n.conn.startDirect?.()
   },
   onPacket:msg=>receivePacket(n,msg),
@@ -2204,6 +2219,14 @@ function showGuestLobby(n){
  }
 }
 function inviteScreen(){
+ if(paired){
+  bossLvl=1
+  const id=paired[2]
+  if(paired[1]==='host'){menu(0,0);openRoom(id);return}
+  guestRole=3;syncBossModel()
+  connectGuest(net={host:false,id,session:ticket(),seq:Date.now()*100,press:[0,0,0],pick:3,forcedPick:-1})
+  return
+ }
  const match=/^#duel=([a-f0-9]{8,32})\.(temple|forest)(?:\.([12]))?(?:\.(free|[0-4]))?$/.exec(window.location?.hash||'')
  if(!match)return
  if((match[2]==='temple')!==egypt){try{localStorage.setItem('arena',match[2])}catch{}window.location.reload();return}
@@ -2238,6 +2261,13 @@ function receivePacket(n,msg){
    n.session=msg.session
    n.conn.setGuest?.(msg.session)
    n.used=n.active?[...msg.press]:[0,0,0]
+  }
+  if(paired&&!n.active&&n.conn.route!=='P2P'){
+   if(!n.waitDirect){
+    n.waitDirect=now
+    modal('Устанавливаем прямую связь…',[['В меню',leaveRoom]])
+   }
+   if(now-n.waitDirect<3500)return
   }
   n.remote=msg;n.lastSeq=msg.seq;n.stamp=now
   if(Number.isFinite(msg.reply)&&msg.reply>=0&&msg.reply<=now)n.rtt=now-msg.reply
