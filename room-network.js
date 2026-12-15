@@ -57,7 +57,7 @@ function mqttRelay(roomId, host, onMessage, onReady) {
  connect()
  return {
   get connected() { return ready },
-  get active() { return ready && performance.now() - lastMessage < 3000 },
+  get active() { return ready && lastMessage > 0 && performance.now() - lastMessage < 3000 },
   send(value) {
    if (!ready || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 16384) return false
    const body = [...field(topic), ...encode.encode(JSON.stringify(value))]
@@ -170,7 +170,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
      if (host) lastOffer = body.b.d
      queueSignal(body.b.d)
     }
-    if (path === incoming && typeof body.b.d === 'string') {
+    if (ready && path === incoming && typeof body.b.d === 'string') {
      let packet
      try { packet = JSON.parse(body.b.d) } catch { return }
      onPacket(packet)
@@ -287,7 +287,9 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
     const key = JSON.stringify(candidate)
     if (remoteCandidates.has(key)) continue
     remoteCandidates.add(key)
-    await connection.addIceCandidate(candidate)
+    // A browser can reject one interface or mDNS address and still use another.
+    try { await connection.addIceCandidate(candidate) }
+    catch { console.warn('Skipped incompatible ICE candidate') }
    }
   } catch { if (pc === connection) closeDirect() }
  }
@@ -314,6 +316,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
  return {
   get open() { return !closed && (ready || mqtt.connected || data?.readyState === 'open') },
   get route() { return direct() ? 'P2P' : mqtt.active ? 'MQTT' : 'Firebase' },
+  get iceState() { return pc?.iceConnectionState || 'idle' },
   get rtt() { return direct() ? rtt : undefined },
   startDirect() { if (!host && !pc && !closed) void offerDirect() },
   setGuest(value) {
@@ -325,7 +328,7 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
    if (closed) return
    ping()
    if (!direct() && signal && performance.now() - (this.lastSignalAt || 0) > 2000) {
-    mqtt.send({networkSignal: signal})
+    writeSignal()
     this.lastSignalAt = performance.now()
    }
    if (!livePacket(packet)) sendDirect(reliable, packet)
@@ -336,7 +339,8 @@ export function roomConnection(id, host, session, { onReady, onPacket, onError }
    // Firebase's wire format can turn arrays into objects with numeric keys.
    const payload = JSON.stringify(packet)
    if (livePacket(packet)) {
-    if (gameWrites >= 1 || socket.bufferedAmount > 32768) return
+    // Keep sending fresh inputs while earlier writes travel to the database.
+    if (gameWrites >= 6 || socket.bufferedAmount > 16384) return
     if (write(outgoing, payload, status => {
      gameWrites--
      if (status !== 'ok') { report('Firebase отклонил передачу данных матча.'); return }

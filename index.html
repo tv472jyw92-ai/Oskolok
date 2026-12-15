@@ -325,9 +325,9 @@ window.sound=(()=>{
 
 </script>
 <script type="module">
-import { roomConnection } from "./room-network.js?v=duel3"
+import { roomConnection } from "./room-network.js?v=arena4"
 const paired=/^#(host|guest)=([a-f0-9]{24})(?:\.([a-f0-9]{32}))?$/.exec(location.hash)
-const diagnostics=paired?.[3] ? import('./diagnostics.js?v=1').catch(()=>null) : null
+const diagnostics=paired?.[3] ? import('./diagnostics.js?v=2').catch(()=>null) : null
 function observe(n){
  if(!diagnostics||n.id!==paired[2])return
  diagnostics.then(module=>{
@@ -450,9 +450,10 @@ persist()
 const upCost=[100,160,220,300,400]
 const heroHP=i=>stats[i][0]+(save.up[i]?.[0]||0)*25
 const heroDmgMult=i=>1+(save.up[i]?.[1]||0)*.15
-const heroSpdMult=i=>1+(save.up[i]?.[2]||0)*.08
+const heroSpdMult=i=>fairDuel()?1:1+(save.up[i]?.[2]||0)*.08
 let bossLvl=save.bossLvl||1
 let net=null,guestRole=3,botGuard=0
+const fairDuel=()=>!!(paired&&net?.id===paired[2])
 const activeBotRole=()=>net?guestRole:(bossLvl===2?4:3)
 const bossName=()=>classes[activeBotRole()]
 const bossMaxHP=()=>stats[activeBotRole()][0]
@@ -889,7 +890,7 @@ function syncBossModel(){
    const hr=makeHero(j,0)
    scene.remove(hr.root)
    hr.root.rotation.y=Math.PI
-   hr.root.scale.setScalar(1.08)
+   hr.root.scale.setScalar(1)
    bot.add(hr.root)
    botHeroRigs[j]=hr
   }
@@ -1255,10 +1256,11 @@ function hitBase(base,n){
  }
 }
 function damageBot(n){
- if(botGuard>0)n=Math.max(1,Math.round(n*.25))
+ if(botGuard>0)n=activeBotRole()===2?0:Math.ceil(n*.25)
  if(!bot.visible)return
  foe=Math.max(0,foe-n)
- if(foe<=110&&level===1){level++;damage+=.2;msg('Уровень 2 · +20% урона')}
+ if(!fairDuel()&&foe<=110&&level===1){level++;damage+=.2;msg('Уровень 2 · +20% урона')}
+ if(!foe&&fairDuel()){bot.visible=false;revive=4;wind=0;q.set(0,0,-24);return}
  if(!foe){gold+=15;bot.visible=false;revive=5;wind=0;msg(bossName()+' вернётся через 5 с',2)}
 }
 const bag=new Set(),buffs=[0,0,0]
@@ -1279,6 +1281,7 @@ function purchase(id){
  sound.play('chest');return true
 }
 function storeItems(){
+ if(fairDuel())return
  pause();modal('Предметы на матч · '+gold+' золота · '+bag.size+'/3',[])
  let list=document.createElement('div');list.className='inventory'
  for(let [id,icon,title,cost,desc] of items){
@@ -1357,7 +1360,7 @@ function laneAI(m,dt){
   m.cd=1.15
   contact(v,dest,ally?0x45cfff:0xff8f43,1.28)
   if(planar(p,v)<12&&t>nextClash){sound.play('creep',ally?345:235);nextClash=t+.11}
-  if(fightHero){if(ally)damageBot(5);else hurt(4,'Вражеский крип')}
+  if(fightHero){if(ally)damageBot(fairDuel()?4:5);else hurt(4,'Вражеский крип')}
   else if(target)damageUnit(target,4)
   else hitBase(base,10)
  }
@@ -1453,7 +1456,7 @@ function march(dt){
  wave-=dt;if(wave<=0)reinforcements()
  for(let m of mobs){
   if(!running)return
-  if(m.camp){wildAI(m,dt);continue}
+  if(m.camp){if(!fairDuel())wildAI(m,dt);continue}
   if(m.hp<=0)continue
   m.cd-=dt
   if(m.slime)hop(m,dt);else laneAI(m,dt)
@@ -1816,7 +1819,11 @@ function start(){
  bag.clear();buffs.fill(0);comboHits=0;nextRadar=0;lastStep=0;dress();resetIce()
  for(let m of mobs){m.hp=0;m.body.visible=false}
  slam=false;pushTime=slamCD=revive=down=swipe=wave=0;bot.visible=true;bot.scale.y=1;door.rotation.y=0
- for(let m of camps)restoreCamp(m)
+ if(fairDuel()){
+  hp=max=stats[hero][0];damage=1;botCD=orbTimer=blastTimer=0
+  $('shop').hidden=true
+  for(const m of camps){m.warning.visible=false;if(m.loot)m.loot.visible=false}
+ }else for(let m of camps)restoreCamp(m)
  for(let b of [homeBase,enemyBase]){b.hp=1000;b.hit=0;b.core.visible=true}
  reinforcements()
  $('attack').textContent=names[hero][0];resume();msg('Сломай красный кристалл · Защищай синий',3);frame(performance.now())
@@ -1869,8 +1876,59 @@ function impact(i,target){
  $('hud').append(mark);mark.animate([{transform:'translate(-50%,-50%) rotate(-38deg) scale(.15)'},{transform:'translate(-50%,-50%) rotate(-38deg) scale('+(i?2.7:1.3)+')',opacity:0}],300);setTimeout(()=>mark.remove(),300)
 }
 function pop(n,i,target){let v=target.clone();v.y=effectHeight(target)+.6;v.project(cam);if(v.z>1)return;let b=document.createElement('div');b.className='float';b.textContent=names[hero][i]+' −'+n;b.style.color=i?'#ffda68':'#ffffff';b.style.left=(50+50*v.x)+'%';b.style.top=Math.max(35,50-50*v.y)+'%';$('hud').append(b);b.animate([{opacity:1},{opacity:0,transform:'translate(-50%,-70px)'}],600);setTimeout(()=>b.remove(),610)}
+// Both players use the same targeting, cooldowns, damage and defensive skills.
+function duelAttack(remote,i,yaw){
+ const role=remote?guestRole:hero
+ const from=remote?q:p,opponent=remote?p:q,base=remote?homeBase:enemyBase
+ const [,,range,power,interval]=stats[role]
+ const delay=[interval,5,8][i]
+ if(remote){
+  if(!bot.visible||[botCD,orbTimer,blastTimer][i]>0)return
+  if(!i)botCD=delay
+  else if(i===1)orbTimer=delay
+  else blastTimer=delay
+  swipe=.32;net.strikeAt=t
+ }else{
+  if(down||cd[i]>0)return
+  cd[i]=delay;motion(i)
+ }
+ sound.play('cast',role*3+i)
+ if(role===0&&i===1||role===2&&i===2){
+  const duration=role===0?3:2
+  if(remote)botGuard=duration;else guard=duration
+  effect('wave',from,role===0?0x75ddff:0xbc74ff,2,.45,.2)
+  return
+ }
+ const dx=-Math.sin(yaw),dz=-Math.cos(yaw)
+ if(role===2&&i===1)for(let k=0;k<23;k++)move(from,.21*dx,.21*dz)
+ const reach=i?(role===1?21:5):range
+ const amount=i?(role===0?53:36):power
+ const area=i&&!(role===1&&i===2)
+ const targets=mobs.filter(m=>m.hp>0&&m.side===(remote?1:-1)).map(m=>({m,v:m.pos}))
+ targets.push({base,v:base.pos})
+ if(remote?!down:bot.visible)targets.push({player:true,v:opponent})
+ const hits=targets.filter(o=>{
+  const d=planar(from,o.v),aim=((o.v.x-from.x)*dx+(o.v.z-from.z)*dz)/Math.max(.01,d)
+  o.rank=d+(1-aim)*3
+  return d<=reach&&!blockedBetween(from,o.v)&&(d<=1.75||aim>=(role===1?.93:.42)||i&&role!==1)
+ }).sort((a,b)=>Number(!!b.player)-Number(!!a.player)||a.rank-b.rank)
+ if(!hits.length){if(!remote)msg('Вне цели',.4);return}
+ for(const o of area?hits:hits.slice(0,1)){
+  const dealt=o.m&&!i?20:amount
+  if(o.m)damageUnit(o.m,dealt)
+  else if(o.base)hitBase(o.base,dealt)
+  else{
+   if(role===1&&i===2){if(remote)chill=3;else slow=3}
+   if(remote)hurt(dealt,names[role][i]);else damageBot(dealt)
+  }
+  if(role===1)effect('bolt',from,0x89eaff,1,.2,1.4,o.v)
+  else contact(from,o.v,0xffda89,1.6)
+  if(!running)return
+ }
+}
 function attack(i){
  if(net&&!net.host){guestAction(i);return}
+ if(fairDuel()){if(running)duelAttack(false,i,angle);return}
  if(!running||down>0||cd[i]>0||(!i&&action?.i&&t-action.start<action.length*.6))return
  let [,,reach,n,delay]=stats[hero]
  cd[i]=i?(i===1?5:8):delay;motion(i);sound.play('cast',hero*3+i)
@@ -1991,7 +2049,7 @@ function frame(now){
  if(net?.host&&performance.now()-net.stamp>4500){$('notice').textContent='Ждём друга…';logUntil=t;last=now;return}
  let dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;t+=dt;clock+=dt
  if(clock>=1){clock--;gold+=1}
- collect(dt)
+ if(!fairDuel())collect(dt)
  cd=cd.map((a,i)=>Math.max(0,a-dt*(i?1+(buffs[1]>t?.4:0)+(bag.has('clock')?.2:0):1)));guard-=dt;botGuard=Math.max(0,botGuard-dt);slow-=dt;botCD-=dt
  if(t>logUntil)$('notice').textContent=''
  let x=walk[0]+(keys.KeyD||0)-(keys.KeyA||0),z=walk[1]+(keys.KeyS||0)-(keys.KeyW||0),speed=stats[hero][1]*heroSpdMult(hero)*(1+(buffs[2]>t?.3:0)+(bag.has("boots")?.12:0))*(chill>0?.5:1)*dt/Math.max(1,Math.hypot(x,z))
@@ -2007,13 +2065,13 @@ function frame(now){
  }
  if(revive>0){
  revive=Math.max(0,revive-dt)
- if(!revive){bot.visible=true;foe=bossMaxHP();q.set(0,0,-24);botCD=1;slam=false;slamCD=wind=slow=swipe=0}
+ if(!revive){bot.visible=true;foe=bossMaxHP();q.set(0,0,-24);if(fairDuel())botGuard=2;else botCD=1;slam=false;slamCD=wind=slow=swipe=0}
  }
  chill-=dt
  march(dt)
  if(!running)return
  let d=p.distanceTo(q)
- iceFight(dt,d)
+ if(fairDuel()){orbTimer-=dt;blastTimer-=dt}else iceFight(dt,d)
  if(bot.visible){
  slamCD-=dt
  if(net?.host)pilot(dt);else{
@@ -2057,6 +2115,7 @@ function frame(now){
  swipe=Math.max(0,swipe-dt)
  door.rotation.y=-1.65*(wind?Math.min(1,((slam?.88:.58)-wind)*3):swipe/.32)
  }
+ if(fairDuel())poseOpponent(t-net.strikeAt)
  follow()
  resolveHits();updateHeroBolts(dt);advanceFX();if(!running)return
  if(fire!=null||keys.Space)attack(0)
@@ -2178,7 +2237,10 @@ function openRoom(id=ticket()){
    n.inviteOrigin=await inviteOrigin
    if(net!==n||n.failed)return
    clearTimeout(n.connTimeout)
-   if(!n.active)showInvite()
+   if(!n.active){
+    if(fairDuel())modal(classes[hero]+' · Ждём соперника…',[['Сменить героя',()=>{stopRoomConnection(n);net=null;inviteScreen()}]])
+    else showInvite()
+   }
    n.sendTimer=setInterval(()=>roomTick(n),33)
   },
   onPacket:msg=>receivePacket(n,msg),
@@ -2235,9 +2297,34 @@ function inviteScreen(){
  if(paired){
   bossLvl=1
   const id=paired[2]
-  if(paired[1]==='host'){menu(0,0);openRoom(id);return}
-  guestRole=3;syncBossModel()
-  connectGuest(net={host:false,id,session:ticket(),seq:Date.now()*100,press:[0,0,0],pick:3,forcedPick:-1})
+  let pick=0
+  modal('Дуэль 1 на 1 · Выбери героя',[])
+  const row=document.createElement('div'),detail=document.createElement('div'),go=document.createElement('button')
+  row.style.cssText='display:flex;gap:8px;width:min(92vw,480px)'
+  detail.style.cssText='font-size:14px;color:#ffdc94'
+  function choose(i){
+   pick=i
+   Array.from(row.children).forEach((b,j)=>{
+    b.setAttribute('aria-pressed',String(i===j))
+    b.style.borderColor=i===j?'#ffda76':'#43606a'
+    b.style.opacity=i===j?'1':'.7'
+   })
+   detail.textContent=stats[i][0]+' HP · '+names[i].join(' · ')
+   go.textContent='В бой · '+classes[i]
+  }
+  classes.slice(0,3).forEach((name,i)=>{
+   const b=document.createElement('button')
+   b.style.cssText='flex:1;min-width:0;height:min(38dvh,210px);padding:0;display:flex;align-items:end;border:2px solid;border-radius:12px;overflow:hidden;background-size:300% auto'
+   portrait(b,i,0)
+   b.innerHTML='<b style="width:100%;padding:8px 0;background:#06171de6;font-size:14px">'+name+'</b>'
+   b.onclick=()=>choose(i);row.append(b)
+  })
+  go.onclick=()=>{
+   if(paired[1]==='host'){menu(pick,0);openRoom(id);return}
+   guestRole=pick;syncBossModel()
+   connectGuest(net={host:false,id,session:ticket(),seq:Date.now()*100,press:[0,0,0],pick,forcedPick:-1})
+  }
+  $('modal').append(row,detail,go);choose(0)
   return
  }
  const match=/^#duel=([a-f0-9]{8,32})\.(temple|forest)(?:\.([12]))?(?:\.(free|[0-4]))?$/.exec(window.location?.hash||'')
@@ -2269,6 +2356,7 @@ function receivePacket(n,msg){
  const now=performance.now()
  if(n.host){
   if(!Array.isArray(msg.input)||!Array.isArray(msg.press)||typeof msg.session!=='string'||!/^[a-f0-9]{12}$/.test(msg.session))return
+  if(fairDuel()&&(!Number.isInteger(msg.pick)||msg.pick<0||msg.pick>2))return
   if(n.session&&msg.session!==n.session&&now-n.stamp<4500)return
   if(n.session!==msg.session){
    n.session=msg.session
@@ -2300,6 +2388,7 @@ function receivePacket(n,msg){
    if(Number.isInteger(msg.gr)&&msg.gr>=0&&msg.gr<5)guestRole=msg.gr
    n.active=true;show('hud');$('shop').hidden=true;$('attack').textContent=names[guestRole][0];sound.track('battle')
    hero=msg.hero;skin=msg.skin;t=msg.t;dress();resetIce();syncBossModel();nextRadar=0
+   if(fairDuel())for(const m of camps){m.hp=0;m.body.visible=false}
    pullGuest(n)
   }
  }
@@ -2362,6 +2451,12 @@ function pilot(dt){
   move(q,(x*Math.cos(yaw)+z*Math.sin(yaw))*step,(z*Math.cos(yaw)-x*Math.sin(yaw))*step)
   bot.rotation.y=yaw+Math.PI
   legs.forEach((l,j)=>l.rotation.x=(x||z)?Math.sin(t*10+j*Math.PI)*.52:0)
+  if(fairDuel()){
+   if(pressed(1))duelAttack(true,1,yaw)
+   if(pressed(2))duelAttack(true,2,yaw)
+   if(pressed(0)||r.fire)duelAttack(true,0,yaw)
+   return
+  }
   if(rRole===0){
    if(pressed(1)&&orbTimer<=0){botGuard=3;orbTimer=5;effect('wave',q,0x75ddff,2.0,.45,.2);sound.play('cast',1)}
    else if(pressed(2)&&blastTimer<=0){
@@ -2392,7 +2487,7 @@ function pilot(dt){
     if(headState==='idle'&&orbTimer<=0)startHoldHead()
     else if(headState==='hold')throwHead(new T.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)))
    }else if(pressed(2)&&blastTimer<=0&&headState==='idle')startDrums()
-   else if((pressed(0)||r.fire)&&botCD<=0&&headState==='idle'){slam=false;wind=.32;facing.set(-Math.sin(yaw),0,-Math.cos(yaw))}
+   else if((pressed(0)||r.fire)&&botCD<=0&&headState==='idle')duelAttack(true,0,yaw)
   }
  }
 }
@@ -2401,6 +2496,14 @@ function fridgeHit(){
  if(!down&&planar(p,q)<3.35&&p.clone().sub(q).normalize().dot(facing)>.72){doorStrike();return}
  if(victim){damageUnit(victim,slam?38:20);contact(q,victim.pos,0xffb640,2)}
  else if(planar(q,homeBase.pos)<3.55&&homeBase.pos.clone().sub(q).normalize().dot(facing)>0){hitBase(homeBase,slam?52:32);contact(q,homeBase.pos,0xffb640,2)}
+}
+function poseOpponent(elapsed){
+ const model=botHeroRigs[guestRole]
+ if(!model)return
+ const hit=elapsed>=0&&elapsed<.32?Math.sin(Math.PI*elapsed/.32):0
+ model.arms[1].rotation.x=hit*1.55
+ model.body.rotation.y=-hit*.48
+ model.body.position.y=.87+.035*Math.abs(Math.sin(t*10))
 }
 function pullGuest(n){
  if(net!==n||n.ended||n.failed)return
@@ -2420,6 +2523,7 @@ function pullGuest(n){
   if(s.running&&!s.revive&&!s.locked)for(const h of n.history)move(corrected,h.dx,h.dz)
   corrected.sub(q)
   if(n.adjust.length()>3.5||s.revive||!s.running){q.fromArray(s.q);n.adjust.set(0,0,0);n.history.length=0}
+  if(n.rendered&&s.hp<n.rendered.hp){n.hitUntil=now+550;n.hitText='Соперник · −'+(n.rendered.hp-s.hp)+' HP'}
   n.rendered=s;t=Math.max(t||0,s.t);hp=s.hp;foe=s.foe;down=s.down;revive=s.revive;guard=s.guard;combo=s.combo;action=s.action
   homeBase.hp=s.h;enemyBase.hp=s.e;bot.visible=foe>0
   n.units??=new Map()
@@ -2471,7 +2575,8 @@ function pullGuest(n){
  showNetworkStatus(n)
  let saved=angle;angle=s.a;pose(dt,.4);angle=saved
  follow(q);drawRadar()
- $('notice').textContent=now-n.stamp>2500?'Восстанавливаем связь…':!s.running?'Ведущий на паузе':''
+ if(fairDuel())poseOpponent((now-n.localStrike?.at)/1000)
+ $('notice').textContent=now-n.stamp>2500?'Восстанавливаем связь…':!s.running?'Ведущий на паузе':now<n.hitUntil?n.hitText:''
  renderer.render(scene,cam)
 }
 inviteScreen()

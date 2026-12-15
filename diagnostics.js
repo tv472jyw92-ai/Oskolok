@@ -44,7 +44,7 @@ export function monitor(n,secret,playing){
  async function publish(state){
   if(sending&&!stopped)return
   sending=true
-  const sample={at:Date.now(),state,route:n.conn?.route,fps:frames.length?round(1000*frames.length/frames.reduce((a,b)=>a+b,0)):null,
+  const sample={at:Date.now(),state,route:n.conn?.route,ice:n.conn?.iceState,fps:frames.length?round(1000*frames.length/frames.reduce((a,b)=>a+b,0)):null,
    frameMs:summary(frames),packetGapMs:summary(gaps),controlAckMs:summary(acks),pingMs:summary(pings),
    silenceMs:lastPacket===undefined?null:round(performance.now()-lastPacket)}
   history.push(sample)
