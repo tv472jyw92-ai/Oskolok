@@ -326,10 +326,13 @@ window.sound=(()=>{
 </script>
 <script type="module">
 import { roomConnection } from "./room-network.js?v=arena4"
-const paired=/^#(host|guest)=([a-f0-9]{24})(?:\.([a-f0-9]{32}))?$/.exec(location.hash)
+import { findPair } from './match-seat.js?v=1'
+const paired=/^#(host|guest|play)=([a-f0-9]{24})(?:\.([a-f0-9]{32}))?$/.exec(location.hash)
+let releaseSeat,matchId=paired?.[2]
+function leaveSeat(){releaseSeat?.();releaseSeat=null}
 const diagnostics=paired?.[3] ? import('./diagnostics.js?v=2').catch(()=>null) : null
 function observe(n){
- if(!diagnostics||n.id!==paired[2])return
+ if(!diagnostics||n.id!==matchId)return
  diagnostics.then(module=>{
   if(module&&net===n&&!n.failed&&!n.ended&&!n.monitor)
    n.monitor=module.monitor(n,paired[3],()=>n.host?running:n.snapshot?.running)
@@ -453,7 +456,7 @@ const heroDmgMult=i=>1+(save.up[i]?.[1]||0)*.15
 const heroSpdMult=i=>fairDuel()?1:1+(save.up[i]?.[2]||0)*.08
 let bossLvl=save.bossLvl||1
 let net=null,guestRole=3,botGuard=0
-const fairDuel=()=>!!(paired&&net?.id===paired[2])
+const fairDuel=()=>!!(paired&&net?.id===matchId)
 const activeBotRole=()=>net?guestRole:(bossLvl===2?4:3)
 const bossName=()=>classes[activeBotRole()]
 const bossMaxHP=()=>stats[activeBotRole()][0]
@@ -1837,7 +1840,7 @@ function msg(s,d=1.3){$('notice').textContent=s;logUntil=t+d}
 function finish(win,why){if(!running)return;pause()
  if(net?.host){
   let n=net;n.conn?.send({session:n.session,result:win?"host":"guest"});clearInterval(n.sendTimer)
-  n.ended=true
+  n.ended=true;leaveSeat()
   if(win){save.wins++;save.chests++;save.coins+=100}else{save.coins+=35}
   persist()
   modal(win?'Победа! +1 сундук и +100 🪙':'Поражение · +35 🪙',[['В меню',()=>{leaveRoom()}]])
@@ -2140,8 +2143,10 @@ function frame(now){
 const ticket=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('')
 function leaveRoom(){
  const n=net
+ leaveSeat()
  stopRoomConnection(n)
  net=null;pause();reset()
+ if(paired?.[1]==='play'){inviteScreen();return}
  if(n&&!n.host)try{window.history.replaceState(null,'',window.location.pathname+window.location.search)}catch{}
  $('shop').hidden=false;$('attack').textContent='Атака';menu()
 }
@@ -2192,6 +2197,7 @@ function stopRoomConnection(n){
 }
 function roomError(n,message,retry){
  if(net!==n||n.ended)return
+ if(paired?.[1]==='play'){leaveSeat();retry=leaveRoom}
  n.failed=true
  stopRoomConnection(n)
  if(n.active)pause()
@@ -2238,7 +2244,7 @@ function openRoom(id=ticket()){
    if(net!==n||n.failed)return
    clearTimeout(n.connTimeout)
    if(!n.active){
-    if(fairDuel())modal(classes[hero]+' · Ждём соперника…',[['Сменить героя',()=>{stopRoomConnection(n);net=null;inviteScreen()}]])
+    if(fairDuel())modal(classes[hero]+' · Ждём соперника…',[['Сменить героя',()=>{leaveSeat();stopRoomConnection(n);net=null;inviteScreen()}]])
     else showInvite()
    }
    n.sendTimer=setInterval(()=>roomTick(n),33)
@@ -2256,7 +2262,7 @@ function connectGuest(n){
  n.connTimeout=setTimeout(()=>roomError(n,'Ведущий не начал матч. Убедитесь, что у друга открыта комната.',retry),paired?180000:12000)
  n.conn=connectRoom(n.id,false,n.session,{
   onReady(){
-   if(paired)modal('Ждём игрока с компьютера…',[['В меню',leaveRoom]])
+   if(paired)modal('Ждём соперника…',[['В меню',leaveRoom]])
    angle=Math.PI;pitch=0;reset()
    roomTick(n)
    n.sendTimer=setInterval(()=>{
@@ -2319,10 +2325,19 @@ function inviteScreen(){
    b.innerHTML='<b style="width:100%;padding:8px 0;background:#06171de6;font-size:14px">'+name+'</b>'
    b.onclick=()=>choose(i);row.append(b)
   })
-  go.onclick=()=>{
-   if(paired[1]==='host'){menu(pick,0);openRoom(id);return}
+  function join(host,id){
+   matchId=id
+   if(host){menu(pick,0);openRoom(id);return}
    guestRole=pick;syncBossModel()
    connectGuest(net={host:false,id,session:ticket(),seq:Date.now()*100,press:[0,0,0],pick,forcedPick:-1})
+  }
+  go.onclick=()=>{
+   if(paired[1]!=='play'){join(paired[1]==='host',id);return}
+   modal(classes[pick]+' · Ждём соперника…',[['Сменить героя',leaveRoom]])
+   releaseSeat=findPair(id,join,message=>{
+    leaveSeat()
+    modal(message,[['Повторить',inviteScreen]])
+   })
   }
   $('modal').append(row,detail,go);choose(0)
   return
@@ -2399,6 +2414,7 @@ function flushInput(){
  try{n.conn.send(controls(n))}catch{}
 }
 function guestFinish(n,msg){
+ leaveSeat()
  n.ended=true;stopRoomConnection(n);reset();sound.track('grove')
  let win=msg.result==='guest'
  if(win&&!localStorage.getItem('won-'+n.id)){
