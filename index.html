@@ -326,7 +326,15 @@ window.sound=(()=>{
 </script>
 <script type="module">
 import { roomConnection } from "./room-network.js?v=duel3"
-const paired=/^#(host|guest)=([a-f0-9]{24})$/.exec(location.hash)
+const paired=/^#(host|guest)=([a-f0-9]{24})(?:\.([a-f0-9]{32}))?$/.exec(location.hash)
+const diagnostics=paired?.[3] ? import('./diagnostics.js?v=1').catch(()=>null) : null
+function observe(n){
+ if(!diagnostics||n.id!==paired[2])return
+ diagnostics.then(module=>{
+  if(module&&net===n&&!n.failed&&!n.ended&&!n.monitor)
+   n.monitor=module.monitor(n,paired[3],()=>n.host?running:n.snapshot?.running)
+ })
+}
 import { relayConnection } from "./relay-network.js"
 const connectRoom=new URLSearchParams(window.location.search).get('relay')==='1'?relayConnection:roomConnection
 const localRelay=connectRoom===relayConnection&&['127.0.0.1','localhost','[::1]'].includes(window.location.hostname)
@@ -1979,6 +1987,7 @@ let last=0,raf
 function frame(now){
  cancelAnimationFrame(raf);raf=requestAnimationFrame(frame)
  if(!running)return
+ net?.monitor?.frame()
  if(net?.host&&performance.now()-net.stamp>4500){$('notice').textContent='Ждём друга…';logUntil=t;last=now;return}
  let dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;t+=dt;clock+=dt
  if(clock>=1){clock--;gold+=1}
@@ -2116,14 +2125,16 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&net?.conn)net.conn.reconnect()
 })
 function stopRoomConnection(n){
+ n?.monitor?.stop(n.failed?'error':n.ended?'ended':'left')
+ if(n)n.monitor=null
  clearTimeout(n?.connTimeout);clearInterval(n?.sendTimer)
  n?.conn?.close()
  if(n)n.conn=null
 }
 function roomError(n,message,retry){
  if(net!==n||n.ended)return
- stopRoomConnection(n)
  n.failed=true
+ stopRoomConnection(n)
  if(n.active)pause()
  const buttons=retry?[['Повторить',retry],['В меню',leaveRoom]]:[['В меню',leaveRoom]]
  modal(message,buttons)
@@ -2151,13 +2162,14 @@ function showNetworkStatus(n){
  const route=n.conn.route
  const ping=n.conn.rtt??(['Firebase','MQTT'].includes(route)?n.rtt:undefined)
  const label=route==='P2P'?'Напрямую':route==='MQTT'?'MQTT сервер':route==='relay'?'Игровой сервер':'Через сервер'
- $('status').textContent=label+(Number.isFinite(ping)?' · '+Math.round(ping)+' мс':'')
+ $('status').textContent=label+(Number.isFinite(ping)?' · '+Math.round(ping)+' мс':'')+(n.monitor?' · диагностика':'')
 }
 $('room').onclick=()=>openRoom()
 function openRoom(id=ticket()){
  if(skin&&!save.owned.includes(setId(hero,skin))){menu(hero,0);return}
  stopRoomConnection(net)
  const n=net={host:true,id,seq:0,guestPick:-1}
+ observe(n)
  const retry=()=>openRoom(id)
  modal('Создаём комнату…',[['Отмена',leaveRoom]])
  n.connTimeout=setTimeout(()=>roomError(n,'Сервер комнаты не отвечает.',retry),10000)
@@ -2176,6 +2188,7 @@ function openRoom(id=ticket()){
 function connectGuest(n){
  stopRoomConnection(n)
  n.failed=false
+ observe(n)
  const retry=()=>connectGuest(n)
  modal('Подключение к комнате…',[['В меню',leaveRoom]])
  n.connTimeout=setTimeout(()=>roomError(n,'Ведущий не начал матч. Убедитесь, что у друга открыта комната.',retry),paired?180000:12000)
@@ -2269,6 +2282,7 @@ function receivePacket(n,msg){
    }
    if(now-n.waitDirect<3500)return
   }
+  n.monitor?.packet(now)
   n.remote=msg;n.lastSeq=msg.seq;n.stamp=now
   if(Number.isFinite(msg.reply)&&msg.reply>=0&&msg.reply<=now)n.rtt=now-msg.reply
   if(!n.active){
@@ -2278,6 +2292,7 @@ function receivePacket(n,msg){
   }
  }else{
   if(!Array.isArray(msg.units)||!Array.isArray(msg.q))return
+  n.monitor?.packet(now,msg.echo)
   n.snapshot=msg;n.lastSeq=msg.seq;n.stamp=now
   if(Number.isFinite(msg.reply)&&msg.reply>=0&&msg.reply<=now)n.rtt=now-msg.reply
   if(!n.active){
@@ -2389,6 +2404,7 @@ function fridgeHit(){
 }
 function pullGuest(n){
  if(net!==n||n.ended||n.failed)return
+ n.monitor?.frame()
  requestAnimationFrame(()=>pullGuest(n))
  const s=n.snapshot;if(!s)return
  const now=performance.now(),dt=Math.min(.06,(now-(n.frame||now))/1000);n.frame=now
